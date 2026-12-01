@@ -13,7 +13,7 @@ html,body{height:100%;overflow:hidden;background:#040a22}
 #frio{transition:opacity .35s}
 #gelo{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer;transition:opacity .9s}
 #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
-#frase{position:absolute;left:0;right:0;top:91.8%;transform:translateY(-50%);text-align:center;font:400 7.3cqw 'Pari',cursive;color:#fff;white-space:nowrap;pointer-events:none;text-shadow:0 0 6px #4f8cff,0 0 16px #3d78ff,0 0 30px #1d4ed8,0 2px 6px #000;animation:respira 2.4s ease-in-out infinite;transition:opacity .5s}
+#frase{transition:opacity .28s;position:absolute;left:0;right:0;top:91.8%;transform:translateY(-50%);text-align:center;font:400 7.3cqw 'Pari',cursive;color:#fff;white-space:nowrap;pointer-events:none;text-shadow:0 0 6px #4f8cff,0 0 16px #3d78ff,0 0 30px #1d4ed8,0 2px 6px #000;animation:respira 2.4s ease-in-out infinite;transition:opacity .5s}
 @keyframes respira{50%{filter:brightness(1.25);transform:translateY(-50%) scale(1.025)}}
 .some{opacity:0!important;animation:none!important;pointer-events:none}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;opacity:0;pointer-events:none;transition:opacity .45s;z-index:2}
@@ -56,7 +56,7 @@ html,body{height:100%;overflow:hidden;background:#040a22}
     <img class="cheia" id="base" src="capa.jpg" alt="">
     <img class="cheia" id="frio" src="frio.jpg" alt="">
     <canvas id="gelo" width="941" height="1672" aria-label="Raspe o gelo para despertar"></canvas>
-    <div id="frase">Raspe o gelo para despertar</div>
+    <div id="frase">Toque na borboleta</div>
   </div>
   <video id="video" playsinline webkit-playsinline preload="auto"></video>
   <audio id="musica" loop preload="auto"></audio>
@@ -103,15 +103,15 @@ const MUSICA = "musica.mp4";    // música em loop (a trilha do próprio vídeo)
 const PARTES = ["video.mp4"];
 const $ = id => document.getElementById(id);
 const gelo=$('gelo'), g=gelo.getContext('2d'), fx=$('fx'), f=fx.getContext('2d'), v=$('video');
-let estado='raspar', pronto=false, feito=0, ultimo=null, alvos=[], total=1, part=[], animando=false, liberado=false, chamou=false, musicaOk=false;
+let estado='toque', pronto=false, feito=0, ultimo=null, alvos=[], total=1, part=[], animando=false, chamou=false;
 const m=$('musica'); if(MUSICA) m.src=MUSICA;
 
 /* ---------- vídeo ---------- */
 const carrega = (PARTES.length>1
   ? Promise.all(PARTES.map(p=>fetch(p).then(r=>{if(!r.ok)throw 0;return r.blob()}))).then(b=>URL.createObjectURL(new Blob(b,{type:'video/mp4'})))
   : Promise.resolve(PARTES[0])).then(u=>{v.src=u;v.load()});
-carrega.catch(()=>{ if(estado!=='raspar') mostraInfo(); else v.dataset.falhou=1 });
-v.addEventListener('error',()=>{ if(v.src){ v.dataset.falhou=1; if(estado!=='raspar') mostraInfo() } });
+carrega.catch(()=>{ if(estado==='toque'||estado==='raspar') v.dataset.falhou=1; else mostraInfo() });
+v.addEventListener('error',()=>{ if(v.src){ v.dataset.falhou=1; if(estado!=='toque'&&estado!=='raspar') mostraInfo() } });
 
 /* ---------- gelo ---------- */
 const imgGelo=new Image();
@@ -142,6 +142,7 @@ function raspa(e){
   const antes=feito;
   for(let i=1;i<=n;i++) pincel(ax+(x-ax)*i/n, ay+(y-ay)*i/n);
   ultimo=[x,y];
+  somGelo(Math.hypot(x-ax,y-ay));
   if(feito>antes){ for(let i=0;i<5;i++) solta(x*720/941+(Math.random()-.5)*40, y*1280/1672+(Math.random()-.5)*30, (Math.random()-.5)*4, Math.random()*3-1, 14+Math.random()*18); if(navigator.vibrate) navigator.vibrate(4) }
   $('frio').style.opacity=1-feito/total*.75;
   if(feito/total>.6) derrete();
@@ -150,18 +151,68 @@ gelo.addEventListener('pointerdown',e=>{ if(estado!=='raspar'||!pronto)return; e
 gelo.addEventListener('pointermove',e=>{ if(estado==='raspar'&&ultimo) raspa(e) });
 gelo.addEventListener('pointercancel',()=>ultimo=null);
 
-/* Os navegadores só liberam som quando o dedo solta a tela. */
-function liberaMusica(){ if(!MUSICA||musicaOk||estado==='info')return; musicaOk=true; const p=m.play(); if(p)p.catch(()=>{}); m.pause() }
+/* ---------- som ----------
+   No iPhone, arrastar o dedo não libera som: só um toque. Por isso o primeiro toque
+   (na borboleta) liga o efeito do gelo, o vídeo e a música; depois vem a raspagem. */
+let ac=null, chiado=null, filtro=null, saida=null;
+function ligaEfeitos(){
+  const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+  try{ if(navigator.audioSession) navigator.audioSession.type='playback' }catch(e){}   // toca mesmo com a chave no silencioso
+  ac=new AC(); ac.resume();
+  saida=ac.createDynamicsCompressor(); saida.connect(ac.destination);
+  const n=ac.sampleRate*2, b=ac.createBuffer(1,n,ac.sampleRate), d=b.getChannelData(0);
+  let grao=0;
+  for(let i=0;i<n;i++){ if(Math.random()<.0016) grao=.5+Math.random(); grao*=.9965; d[i]=(Math.random()*2-1)*(.22+grao*.9) }
+  const fonte=ac.createBufferSource(); fonte.buffer=b; fonte.loop=true;
+  const alta=ac.createBiquadFilter(); alta.type='highpass'; alta.frequency.value=1400;
+  filtro=ac.createBiquadFilter(); filtro.type='bandpass'; filtro.frequency.value=3800; filtro.Q.value=.8;
+  chiado=ac.createGain(); chiado.gain.value=0;
+  fonte.connect(alta); alta.connect(filtro); filtro.connect(chiado); chiado.connect(saida); fonte.start();
+}
+function cristal(atraso,freq,vol,dura){
+  if(!ac) return; const t=ac.currentTime+atraso;
+  [[1,1],[2.76,.35]].forEach(([k,p])=>{
+    const o=ac.createOscillator(), gn=ac.createGain(); o.frequency.value=freq*k;
+    gn.gain.setValueAtTime(0,t); gn.gain.linearRampToValueAtTime(vol*p,t+.004); gn.gain.exponentialRampToValueAtTime(.0001,t+dura*(k>1?.5:1));
+    o.connect(gn); gn.connect(saida); o.start(t); o.stop(t+dura+.05);
+  });
+}
+function somGelo(dist){
+  if(!ac||estado!=='raspar') return; if(ac.state!=='running') ac.resume();
+  const t=ac.currentTime, forca=Math.min(1,.35+dist/60);
+  filtro.frequency.setTargetAtTime(2600+Math.random()*3200,t,.02);
+  chiado.gain.cancelScheduledValues(t);
+  chiado.gain.setTargetAtTime(.5*forca,t,.012);
+  chiado.gain.setTargetAtTime(0,t+.08,.045);
+  if(Math.random()<.22) cristal(0,2400+Math.random()*3600,.07,.28);
+}
+function somQuebra(){
+  if(!ac) return; const t=ac.currentTime;
+  filtro.frequency.setTargetAtTime(2200,t,.02); chiado.gain.cancelScheduledValues(t);
+  chiado.gain.setTargetAtTime(.7,t,.008); chiado.gain.setTargetAtTime(0,t+.18,.12);
+  for(let i=0;i<16;i++) cristal(i*.045+Math.random()*.03, 1500+i*260+Math.random()*500, .11*(1-i/24), .5);
+}
+function liga(e){
+  if(estado!=='toque'||!pronto) return; estado='raspar';
+  ligaEfeitos();
+  [0,.07,.15].forEach((a,i)=>cristal(a,2100+i*700,.13,.55));
+  /* prepara o vídeo e a música dentro do toque, para tocarem com som depois */
+  v.muted=false; const p=v.play(); if(p)p.catch(()=>{}); v.pause();
+  if(MUSICA){ const q=m.play(); if(q)q.catch(()=>{}); m.pause() }
+  const r=gelo.getBoundingClientRect(), x=(e.clientX-r.left)/r.width*720, y=(e.clientY-r.top)/r.height*1280;
+  for(let i=0;i<40;i++){const a=Math.random()*6.28,vel=1+Math.random()*6; solta(x,y,Math.cos(a)*vel,Math.sin(a)*vel-2,18+Math.random()*22)}
+  const fr=$('frase'); fr.style.opacity=0; setTimeout(()=>{ if(estado==='raspar'){ fr.textContent='Raspe o gelo para despertar'; fr.style.opacity='' } },280);
+}
+$('capa').addEventListener('click',liga);
 function aoSoltar(){
   ultimo=null;
   if(estado==='info'){ if(MUSICA&&m.paused&&(v.paused||v.ended)) tocaMusica(); return }
   if(chamou){
     if(v.muted){ v.muted=false; if(v.currentTime<1.5) v.currentTime=0; v.play().catch(()=>{}) }
     else if(v.paused&&estado==='abrindo') toca();
-  } else if(!liberado){ liberado=true; const p=v.play(); if(p)p.catch(()=>{}); v.pause() }
-  liberaMusica();
+  }
 }
-['pointerup','touchend'].forEach(t=>addEventListener(t,aoSoltar));
+['pointerup','touchend','click'].forEach(t=>addEventListener(t,aoSoltar));
 
 /* ---------- partículas ---------- */
 function solta(x,y,vx,vy,vida){ part.push({x,y,vx,vy,vida,r:1+Math.random()*3}); if(!animando){animando=true;requestAnimationFrame(passo)} }
@@ -176,7 +227,7 @@ function passo(){
 
 /* ---------- abertura ---------- */
 function derrete(){
-  if(estado!=='raspar')return; estado='abrindo';
+  if(estado!=='raspar')return; somQuebra(); estado='abrindo';
   gelo.classList.add('some'); $('frio').style.transition='opacity .9s'; $('frio').style.opacity=0;
   $('frase').classList.add('some');
   $('clarao').classList.add('on');
